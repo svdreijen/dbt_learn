@@ -28,15 +28,16 @@ clean-targets: # directories to be removed by `dbt clean`
 # directory as views. These settings can be overridden in the individual model
 # files using the `{{ config(...) }}` macro.
 models:
-  jaffle_shop:
+  dbt_learn:
     staging:
-      +materialized: view
+      +schema: staging
+      +materialized: table
     marts:
       +materialized: table
+      +schema: marts
 
 seeds:
-  jaffle_shop:
-    +schema: raw
+  +schema: raw
 
 on-run-start:
   - "SET spark.hadoop.fs.s3a.endpoint=http://minio:9000"
