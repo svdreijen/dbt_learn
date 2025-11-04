@@ -1,0 +1,11 @@
+my_spark:
+  target: dev
+  outputs:
+    dev:
+      type: spark
+      method: thrift
+      host: localhost # because we exposed 10000:10000
+      port: 10000
+      schema: default
+      connect_timeout: 30
+      connect_retries: 3
