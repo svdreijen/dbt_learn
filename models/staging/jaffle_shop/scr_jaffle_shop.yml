@@ -1,0 +1,4 @@
+sources:
+  - name: default_raw
+    tables:
+      - name: jaffle_shop_customers

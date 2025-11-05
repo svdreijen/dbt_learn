@@ -4,4 +4,4 @@ select
   order_date,
   status
 
-from default_raw.jaffle_shop_orders
+from {{ ref('jaffle_shop_orders')}}
