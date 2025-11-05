@@ -1,71 +1,174 @@
-version: "3.9"
 services:
-  spark:
-    image: apache/spark:3.5.0
-    container_name: spark
-    hostname: spark
-    ports:
-      - "4040:4040" # Spark UI
-      - "7077:7077" # Spark master
-      - "10000:10000" # Thrift server for dbt
+  # PostgreSQL - Hive Metastore Database
+  postgres:
+    image: postgres:15
+    container_name: dbt-postgres
     environment:
-      SPARK_MODE: master
-      AWS_ACCESS_KEY_ID: minioadmin
-      AWS_SECRET_ACCESS_KEY: minioadmin
+      POSTGRES_DB: metastore
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hive
     volumes:
-      - ./spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
+      - ./backend/data/postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
     networks:
-      - dbt-network
-    depends_on:
-      minio:
-        condition: service_healthy
-    command: >
-      bash -c "
-      wget -q https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -P /opt/spark/jars/ &&
-      wget -q https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -P /opt/spark/jars/ &&
-      /opt/spark/sbin/start-thriftserver.sh --master local[*] --hiveconf hive.server2.thrift.bind.host=0.0.0.0 &&
-      tail -f /opt/spark/logs/spark-*.out
-      "
+      - spark-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   # MinIO - S3-compatible Data Lake
   minio:
     image: minio/minio:latest
-    container_name: minio
+    container_name: dbt-minio
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
-    ports:
-      - "9000:9000" # API Port
-      - "9001:9001" # Console UI
-    volumes:
-      - ./data/minio:/data
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
     command: server /data --console-address ":9001"
+    volumes:
+      - ./backend/data/minio:/data
+    ports:
+      - "9000:9000"  # S3 API
+      - "9001:9001"  # Web Console
     networks:
-      - dbt-network
+      - spark-network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
-  # Initialize MinIO buckets
-  minio-init:
-    image: minio/mc:latest
-    container_name: minio-init
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      sleep 5;
-      /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      /usr/bin/mc mb myminio/datalake --ignore-existing;
-      /usr/bin/mc mb myminio/warehouse --ignore-existing;
-      echo 'Buckets created';
-      exit 0;
-      "
+  # Spark Master
+  spark-master:
+    image: apache/spark:3.5.3
+    container_name: dbt-spark-master
+    user: root
+    environment:
+      - SPARK_NO_DAEMONIZE=true
+    command:
+      - bash
+      - -c
+      - |
+        # Download required JARs for S3A support
+        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
+          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
+        fi
+        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
+          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
+          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
+        fi
+        
+        # Start Spark Master
+        /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    ports:
+      - "8080:8080"  # Spark Master Web UI
+      - "7077:7077"  # Spark Master Port
     networks:
-      - dbt-network
+      - spark-network
+
+  # Spark Worker
+  spark-worker:
+    image: apache/spark:3.5.3
+    container_name: dbt-spark-worker
+    user: root
+    environment:
+      - SPARK_NO_DAEMONIZE=true
+      - SPARK_WORKER_MEMORY=2G
+      - SPARK_WORKER_CORES=2
+    command:
+      - bash
+      - -c
+      - |
+        # Download required JARs for S3A support
+        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
+          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
+        fi
+        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
+          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
+          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
+        fi
+        
+        # Start Spark Worker
+        /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+      - spark-master
+    networks:
+      - spark-network
+
+  # Spark Thrift Server (for dbt connectivity)
+  spark-thrift:
+    image: apache/spark:3.5.3
+    container_name: dbt-spark-thrift
+    user: root
+    environment:
+      - SPARK_NO_DAEMONIZE=true
+    command:
+      - bash
+      - -c
+      - |
+        # Wait for postgres to be ready
+        until (echo > /dev/tcp/postgres/5432) 2>/dev/null; do
+          echo 'Waiting for postgres...';
+          sleep 2;
+        done
+        
+        # Download PostgreSQL JDBC driver if not present
+        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
+          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
+        fi
+        
+        # Download AWS SDK and Hadoop AWS for S3A support
+        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
+          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
+          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
+        fi
+        
+        # Update metastore database locations to use S3A
+        echo "Updating metastore database locations to S3A..."
+        PGPASSWORD=hive psql -h postgres -U hive -d metastore -c "UPDATE \"DBS\" SET \"DB_LOCATION_URI\" = 's3a://warehouse/' WHERE \"NAME\" = 'default' AND \"DB_LOCATION_URI\" LIKE 'file:%';" 2>/dev/null || true
+        PGPASSWORD=hive psql -h postgres -U hive -d metastore -c "UPDATE \"DBS\" SET \"DB_LOCATION_URI\" = REPLACE(\"DB_LOCATION_URI\", 'file:/opt/spark/warehouse/', 's3a://warehouse/') WHERE \"DB_LOCATION_URI\" LIKE 'file:%';" 2>/dev/null || true
+        
+        # Start Thrift Server with Hive metastore configuration
+        /opt/spark/sbin/start-thriftserver.sh \
+          --master spark://spark-master:7077 \
+          --conf spark.sql.warehouse.dir=s3a://warehouse/ \
+          --conf spark.sql.catalogImplementation=hive \
+          --conf spark.hadoop.javax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/metastore \
+          --conf spark.hadoop.javax.jdo.option.ConnectionDriverName=org.postgresql.Driver \
+          --conf spark.hadoop.javax.jdo.option.ConnectionUserName=hive \
+          --conf spark.hadoop.javax.jdo.option.ConnectionPassword=hive \
+          --conf spark.hadoop.hive.metastore.schema.verification=false \
+          --conf spark.hadoop.datanucleus.autoCreateSchema=true \
+          --conf spark.hadoop.datanucleus.autoCreateTables=true \
+          --conf spark.hadoop.datanucleus.fixedDatastore=false \
+          --conf spark.hadoop.fs.s3a.endpoint=http://minio:9000 \
+          --conf spark.hadoop.fs.s3a.access.key=minioadmin \
+          --conf spark.hadoop.fs.s3a.secret.key=minioadmin \
+          --conf spark.hadoop.fs.s3a.path.style.access=true \
+          --conf spark.hadoop.fs.s3a.connection.ssl.enabled=false \
+          --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
+          --conf spark.hadoop.fs.s3a.committer.name=file \
+          --conf spark.hadoop.mapreduce.outputcommitter.factory.scheme.s3a=org.apache.hadoop.mapreduce.lib.output.FileOutputCommitterFactory \
+          --hiveconf hive.server2.thrift.port=10000 \
+          --hiveconf hive.server2.thrift.bind.host=0.0.0.0
+        
+        # Keep container running and tail logs
+        tail -f /opt/spark/logs/*
+    ports:
+      - "10000:10000"  # Thrift Server (dbt connects here)
+      - "4040:4040"    # Spark Application UI
+    depends_on:
+      postgres:
+        condition: service_healthy
+      spark-master:
+        condition: service_started
+      minio:
+        condition: service_healthy
+    networks:
+      - spark-network
 
 networks:
-  dbt-network:
+  spark-network:
     driver: bridge
