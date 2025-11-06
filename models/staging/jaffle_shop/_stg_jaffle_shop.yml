@@ -1,0 +1,39 @@
+models:
+  - name: stg_jaffle_shop__customers
+    description: Customer table from the jaffle shop
+    columns:
+      - name: customer_id
+        description: Primary key of the customer table
+        data_tests:
+          - unique
+          - not_null
+      - name: first_name
+        description: Customers first name
+      - name: last_name
+        description: Customers last name
+
+  - name: stg_jaffle_shop__orders
+    description: Order table from the jaffle shop
+    columns:
+      - name: order_id
+        description: Primary key of the order table
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        data_tests:
+          - relationships:
+              field: customer_id
+              to: ref('stg_jaffle_shop__customers')
+      - name: order_date
+        description: Date on which an order was placed
+      - name: status
+        description: '{{ doc("order_status") }}'
+        data_tests:
+          - accepted_values:
+              values:
+                - completed
+                - placed
+                - return_pending
+                - returned
+                - shipped
