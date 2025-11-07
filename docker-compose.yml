@@ -42,7 +42,9 @@ services:
 
   # Spark Master
   spark-master:
-    image: apache/spark:3.5.3
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
     container_name: dbt-spark-master
     user: root
     environment:
@@ -51,15 +53,6 @@ services:
       - bash
       - -c
       - |
-        # Download required JARs for S3A support
-        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
-          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
-        fi
-        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
-          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
-          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
-        fi
-        
         # Start Spark Master
         /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
     ports:
@@ -70,7 +63,9 @@ services:
 
   # Spark Worker
   spark-worker:
-    image: apache/spark:3.5.3
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
     container_name: dbt-spark-worker
     user: root
     environment:
@@ -81,15 +76,6 @@ services:
       - bash
       - -c
       - |
-        # Download required JARs for S3A support
-        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
-          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
-        fi
-        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
-          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
-          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
-        fi
-        
         # Start Spark Worker
         /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
     depends_on:
@@ -99,7 +85,9 @@ services:
 
   # Spark Thrift Server (for dbt connectivity)
   spark-thrift:
-    image: apache/spark:3.5.3
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
     container_name: dbt-spark-thrift
     user: root
     environment:
@@ -113,17 +101,6 @@ services:
           echo 'Waiting for postgres...';
           sleep 2;
         done
-        
-        # Download PostgreSQL JDBC driver if not present
-        if [ ! -f /opt/spark/jars/postgresql.jar ]; then
-          curl -L https://jdbc.postgresql.org/download/postgresql-42.6.0.jar -o /opt/spark/jars/postgresql.jar
-        fi
-        
-        # Download AWS SDK and Hadoop AWS for S3A support
-        if [ ! -f /opt/spark/jars/hadoop-aws.jar ]; then
-          curl -L https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar -o /opt/spark/jars/hadoop-aws.jar
-          curl -L https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar -o /opt/spark/jars/aws-java-sdk-bundle.jar
-        fi
         
         # Update metastore database locations to use S3A
         echo "Updating metastore database locations to S3A..."
@@ -151,6 +128,10 @@ services:
           --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
           --conf spark.hadoop.fs.s3a.committer.name=file \
           --conf spark.hadoop.mapreduce.outputcommitter.factory.scheme.s3a=org.apache.hadoop.mapreduce.lib.output.FileOutputCommitterFactory \
+          --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
+          --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
+          --conf spark.sql.datetime.java8API.enabled=false \
+          --conf spark.databricks.delta.optimizeMetadataQuery.enabled=false \
           --hiveconf hive.server2.thrift.port=10000 \
           --hiveconf hive.server2.thrift.bind.host=0.0.0.0
         
