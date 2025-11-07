@@ -8,6 +8,7 @@
 --   {%- endif -%}
 --   The delicious {{ food }} is my favorite {{ food_type }}
 -- {% endfor %}
+{{ config(materialized="table")}}
 
 {{ dbt_utils.date_spine(
   datepart="day",

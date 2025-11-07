@@ -1,0 +1,25 @@
+macros:
+  - name: cents_to_dollars
+    description: "Convert an amount in cents to dollars, with a specified number of decimal places (defaults to 2)"
+    arguments:
+      - name: column_name
+        description: "The name of the column containing the amount in cents."
+        type: string
+      - name: decimals
+        description: "The number of decimal places to round to (defaults to 2)"
+        type: integer
+        # default: 2
+    # returns: "A SQL expression that converts the amount from cents to dollars."
+    # examples:
+    #   - description: "Convert the 'amount' column from cents to dollars with default 2 decimal places."
+    #     code: "{{ cents_to_dollars('amount') }}"
+    #   - description: "Convert the 'amount' column from cents to dollars with 4 decimal places."
+  - name: grant_select
+    description: "Generate a SQL GRANT statement to give SELECT permissions on a specified table to a specified role."
+    arguments:
+      - name: table_name
+        description: "The name of the table to grant SELECT permissions on."
+        type: string
+      - name: role_name
+        description: "The name of the role to grant SELECT permissions to."
+        type: string
