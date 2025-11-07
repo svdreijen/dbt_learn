@@ -1,0 +1,20 @@
+models:
+  - name: fct_orders
+    group: finance
+    access: public
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: order_id
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: customer_id
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: order_date
+        data_type: date
+      - name: amount
+        data_type: decimal(37, 4)

@@ -1,3 +1,12 @@
+{{
+  config(
+    materialized='incremental',
+    unique_key = 'order_id',
+    incremental_strategy = 'insert_overwrite',
+    on_schema_change = 'append_new_columns'
+  )
+}}
+
 with orders as 
 (
   select * from {{ ref('stg_jaffle_shop__orders')}}
@@ -30,6 +39,6 @@ fct_orders as
 
 select * from fct_orders
 {% if is_incremental() %}
-  where order_date >= (select max(order_date) from {{ this }})
+  where order_date >= (select date(max(cast(order_date as string))) from {{ this }})
 {% endif %}
 order by order_date desc
